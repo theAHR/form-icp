@@ -9,15 +9,17 @@ export interface StorageService {
   remove(key: string): Promise<void>;
 }
 export class LocalStorage implements StorageService {
-  private root = path.resolve(
-    /*turbopackIgnore: true*/ process.env.STORAGE_PATH ?? "./storage",
-  );
+  private rootDir() {
+    const configured = process.env["STORAGE_PATH"];
+    if (configured) return path.resolve(configured);
+    return "C:\\ICP\\storage";
+  }
   private path(key: string) {
     check(/^[a-f0-9-]{36}$/.test(key), 400, "کلید فایل نامعتبر است.");
-    return path.join(this.root, key);
+    return path.join(this.rootDir(), key);
   }
   async put(bytes: Buffer) {
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    await mkdir(this.rootDir(), { recursive: true, mode: 0o700 });
     const key = randomUUID();
     await writeFile(this.path(key), bytes, { mode: 0o600, flag: "wx" });
     return key;

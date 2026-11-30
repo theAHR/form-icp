@@ -18,7 +18,7 @@ import {
   type FormSchema,
 } from "./forms/engine";
 import { assertTransition } from "./workflow";
-import { membershipCodeOrderOrDefault } from "./forms/regions";
+import { membershipCodeOrderOrDefault, regionsOrDefault } from "./forms/regions";
 const id = z.string().min(1).max(64);
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 export async function transaction<T>(fn: (tx: DB) => Promise<T>): Promise<T> {
@@ -207,10 +207,14 @@ export async function submit(
     const codeOrder = await tx.systemSetting.findUnique({
       where: { key: "membershipCodeOrder" },
     });
+    const regionSetting = await tx.systemSetting.findUnique({
+      where: { key: "regions" },
+    });
     const data = validateAnswers(
       schema,
       p.answers,
       membershipCodeOrderOrDefault(codeOrder?.value),
+      regionsOrDefault(regionSetting?.value),
     );
     const member = p.memberId
       ? await tx.member.findUnique({
@@ -709,17 +713,22 @@ export async function updateMember(input: unknown, user: Actor, ip: string) {
         data: { photoId: p.photoId },
       });
       const submission = m.request.primarySubmission;
-      const current = (submission.data as Record<string, unknown>) ?? {};
+      let data = (submission.data as Record<string, unknown>) ?? {};
       const previous = m.person.photoId;
-      const kept = photoList(current.profilePhotos).filter(
+      const kept = photoList(data.profilePhotos).filter(
         (item) => item !== previous && item !== p.photoId,
       );
       const profilePhotos = p.photoId ? [p.photoId, ...kept] : kept;
-      const data = { ...current, profilePhotos };
+      data = { ...data, profilePhotos };
       await tx.formSubmission.update({
         where: { id: submission.id },
         data: { data: json(data) },
       });
+      if (p.photoId)
+        await tx.file.update({
+          where: { id: p.photoId },
+          data: { submissionId: submission.id },
+        });
       await tx.formSubmissionValue.upsert({
         where: {
           submissionId_fieldKey: {
@@ -759,7 +768,14 @@ export async function updateMember(input: unknown, user: Actor, ip: string) {
       const formStatus = p.status === MemberStatus.SUSPENDED ? "راکد" : "فعال";
       const submission = m.request.primarySubmission;
       const data = {
-        ...((submission.data as Record<string, unknown>) ?? {}),
+        ...(p.photoId !== undefined
+          ? ((
+              await tx.formSubmission.findUniqueOrThrow({
+                where: { id: submission.id },
+                select: { data: true },
+              })
+            ).data as Record<string, unknown>)
+          : ((submission.data as Record<string, unknown>) ?? {})),
         membershipStatus: formStatus,
         ...(p.status === MemberStatus.SUSPENDED
           ? {

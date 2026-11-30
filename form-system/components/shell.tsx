@@ -11,6 +11,7 @@ import {
   ChartNoAxesCombined,
   History,
   ListOrdered,
+  MapPinned,
   Settings,
   LogOut,
   ShieldCheck,
@@ -93,6 +94,13 @@ const nav: NavEntry[] = [
     href: "membership-code",
     label: "ترتیب کد عضویت",
     Icon: ListOrdered,
+    permission: "settings.manage",
+  },
+  {
+    kind: "link",
+    href: "regions",
+    label: "استان‌ها و شهرها",
+    Icon: MapPinned,
     permission: "settings.manage",
   },
   {

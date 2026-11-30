@@ -3,7 +3,7 @@ import { use, useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/client";
 import { FormRenderer } from "@/components/form-renderer";
 import type { FormSchema } from "@/lib/forms/engine";
-import type { MembershipCodePart } from "@/lib/forms/regions";
+import type { MembershipCodePart, Province } from "@/lib/forms/regions";
 import { Brand } from "@/components/brand";
 export default function PublicForm({
   params,
@@ -15,6 +15,7 @@ export default function PublicForm({
     title: string;
     version: { id: string; number: number; schema: FormSchema };
     membershipCodeOrder?: MembershipCodePart[];
+    regions?: Province[];
   }>();
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState("");
@@ -49,6 +50,7 @@ export default function PublicForm({
               schema={form.version.schema}
               slug={slug}
               membershipCodeOrder={form.membershipCodeOrder}
+              regions={form.regions}
               onSubmit={async (answers) => {
                 const r = await api<{ requestNumber: string }>("submit", {
                   versionId: form.version.id,

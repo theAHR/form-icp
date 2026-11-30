@@ -133,38 +133,42 @@ export function summaryHtml(model: SummaryModel, pdfHref: string) {
   :root { --ink:#1b1f2a; --line:#2b3040; --soft:#f1f3f7; --accent:#1f4e6b; }
   * { box-sizing:border-box; }
   body { margin:0; background:#e6e9ef; font-family:"Vazirmatn",Tahoma,"Segoe UI",sans-serif; color:var(--ink); font-size:12px; }
-  .page { width:210mm; max-width:100%; margin:12px auto; background:#fff; padding:7mm; box-shadow:0 2px 14px rgba(0,0,0,.15); }
+  .page { width:210mm; min-height:390mm; max-width:100%; margin:12px auto; background:#fff; padding:7mm; box-shadow:0 2px 14px rgba(0,0,0,.15); display:flex; flex-direction:column; }
   h1 { margin:0; text-align:center; font-size:18px; font-weight:800; color:var(--accent); }
-  .box { border:1.5px solid var(--line); }
-  .row { display:flex; border-bottom:1.5px solid var(--line); min-height:28px; }
+  .box { border:1.5px solid var(--line); flex:1; display:flex; flex-direction:column; }
+  .row { display:flex; border-bottom:1.5px solid var(--line); min-height:34px; flex:1; }
   .row:last-child { border-bottom:0; }
-  .cell { flex:1; padding:3px 6px; border-left:1.5px solid var(--line); display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
+  .cell { flex:1; padding:4px 6px; border-left:1.5px solid var(--line); display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
   .cell:last-child { border-left:0; }
   .cell.w3 { flex:3; }
+  .cell.title { flex:3 1 0; justify-content:center; }
+  .cell.code { flex:2 1 0; flex-wrap:nowrap; }
   label.t { font-weight:700; white-space:nowrap; }
   .val { flex:1; min-width:24px; border-bottom:1px dotted #8a90a0; min-height:18px; padding:0 3px; }
+  .cell.code .val { direction:ltr; text-align:left; white-space:nowrap; font-size:13px; }
   .opt { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; }
   input[type=checkbox] { width:13px; height:13px; accent-color:var(--accent); }
+  .row.head, .top { flex:0 0 auto; }
   .top { display:flex; }
   .top .fields { flex:1; min-width:0; }
-  .photo { width:32mm; border-right:1.5px solid var(--line); display:flex; align-items:center; justify-content:center; font-weight:700; color:#6b7285; background:var(--soft); overflow:hidden; }
-  .photo img { width:100%; height:100%; object-fit:cover; }
-  .dates { display:flex; align-items:center; gap:3px; }
+  .photo { width:32mm; min-height:42mm; align-self:stretch; position:relative; border-right:1.5px solid var(--line); display:flex; align-items:center; justify-content:center; font-weight:700; color:#6b7285; background:var(--soft); overflow:hidden; }
+  .photo img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
+  .dates { display:flex; align-items:center; gap:3px; direction:ltr; }
   .dates b { min-width:28px; text-align:center; border-bottom:1px dotted #8a90a0; font-weight:400; }
   .dates b.y { min-width:42px; }
   table { width:100%; border-collapse:collapse; margin-top:6px; }
-  th, td { border:1.5px solid var(--line); padding:3px 6px; text-align:center; height:22px; }
+  th, td { border:1.5px solid var(--line); padding:4px 6px; text-align:center; height:30px; }
   th { background:var(--soft); font-weight:700; }
   .sign { display:flex; gap:8px; margin-top:6px; }
-  .sign > div { flex:1; border:1.5px solid var(--line); border-radius:10px; padding:6px 8px; min-height:58px; display:flex; flex-direction:column; justify-content:space-between; }
+  .sign > div { flex:1; border:1.5px solid var(--line); border-radius:10px; padding:8px 10px; min-height:78px; display:flex; flex-direction:column; justify-content:space-between; }
   .sign .l { display:flex; gap:6px; align-items:center; font-weight:700; }
   .bar { text-align:center; margin:12px auto; }
   .bar a { font:inherit; display:inline-block; padding:8px 22px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; }
   @media print {
     body { background:#fff; }
-    .page { box-shadow:none; margin:0; padding:0; width:auto; }
+    .page { box-shadow:none; margin:0; padding:0; width:210mm; min-height:390mm; }
     .bar { display:none; }
-    @page { size:A4; margin:8mm; }
+    @page { size:210mm 406mm; margin:8mm; }
   }
 </style>
 </head>
@@ -172,9 +176,9 @@ export function summaryHtml(model: SummaryModel, pdfHref: string) {
 <div class="bar"><a href="${esc(pdfHref)}">دانلود PDF</a></div>
 <div class="page">
   <div class="box">
-    <div class="row" style="min-height:46px">
-      <div class="cell w3" style="justify-content:center"><h1>فرم اطلاعات کلی اعضا</h1></div>
-      ${field("شماره عضویت:", model.membershipNumber)}
+    <div class="row head" style="min-height:46px">
+      <div class="cell title"><h1>فرم اطلاعات کلی اعضا</h1></div>
+      ${field("شماره عضویت:", model.membershipNumber, "code")}
     </div>
     <div class="top">
       <div class="fields">

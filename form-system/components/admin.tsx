@@ -32,9 +32,13 @@ import { roleLabels } from "@/lib/permissions";
 import {
   composeMembershipCode,
   DEFAULT_MEMBERSHIP_CODE_ORDER,
+  defaultRegions,
   MEMBERSHIP_CODE_PART_LABELS,
   type MembershipCodePart,
   membershipCodeOrderOrDefault,
+  parseRegions,
+  type Province,
+  regionsOrDefault,
 } from "@/lib/forms/regions";
 interface Person {
   id: string;
@@ -470,6 +474,7 @@ function FillForm({
   const { data, error } = useLoad<{
     version: { id: string; schema: FormSchema };
     membershipCodeOrder?: MembershipCodePart[];
+    regions?: Province[];
   }>("public-form/" + slug);
   return (
     <>
@@ -480,6 +485,7 @@ function FillForm({
           initial={initial}
           slug={slug}
           membershipCodeOrder={data.membershipCodeOrder}
+          regions={data.regions}
           onSubmit={async (answers) => {
             await api("submit", {
               versionId: data.version.id,
@@ -1616,17 +1622,33 @@ function MemberPhotoForm({
   onSave: (photoId: string | null) => void;
 }) {
   const [photoId, setPhotoId] = useState<string | null>(currentId || null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [broken, setBroken] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [uploading, setUploading] = useState(false);
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+  const src = previewUrl || (photoId ? "/api/files/" + photoId : "");
   return (
     <div className="stack">
-      {photoId ? (
+      {photoId || previewUrl ? (
         <div className="photo-gallery">
           <div className="photo-card">
             <div className="image-thumb image-thumb-lg">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={"/api/files/" + photoId} alt="عکس فعلی عضو" />
+              {broken ? (
+                <span className="muted">پیش‌نمایش در دسترس نیست</span>
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={src}
+                  alt="عکس عضو"
+                  onError={() => setBroken(true)}
+                />
+              )}
             </div>
             <Button
               type="button"
@@ -1634,6 +1656,11 @@ function MemberPhotoForm({
               size="sm"
               onClick={() => {
                 setPhotoId(null);
+                setPreviewUrl((prev) => {
+                  if (prev) URL.revokeObjectURL(prev);
+                  return null;
+                });
+                setBroken(false);
                 setDirty(true);
               }}
             >
@@ -1661,6 +1688,11 @@ function MemberPhotoForm({
               const res = await fetch("/api/upload", { method: "POST", body });
               const value = await res.json();
               if (!res.ok) throw new Error(value.error);
+              setPreviewUrl((prev) => {
+                if (prev) URL.revokeObjectURL(prev);
+                return URL.createObjectURL(file);
+              });
+              setBroken(false);
               setPhotoId(value.id);
               setDirty(true);
             } catch (err) {
@@ -2639,6 +2671,217 @@ function Reports() {
     </>
   );
 }
+function RegionCatalog() {
+  const { data, error, reload } =
+    useLoad<PageData<{ key: string; value: unknown }>>("settings");
+  const saved = regionsOrDefault(
+    data?.items.find((item) => item.key === "regions")?.value,
+  );
+  const savedKey = JSON.stringify(saved);
+  const [list, setList] = useState<Province[]>(saved);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [index, setIndex] = useState(0);
+  const [localError, setLocalError] = useState("");
+  const action = useAction(reload);
+  const { confirm } = useConfirm();
+  useEffect(() => {
+    if (!data || savedKey === loadedKey) return;
+    setList(saved);
+    setLoadedKey(savedKey);
+    setIndex(0);
+  }, [data, saved, savedKey, loadedKey]);
+  const current = list[index] ?? list[0];
+  function updateProvince(patch: Partial<Province>) {
+    setList((rows) =>
+      rows.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+    );
+  }
+  function updateCity(cityIndex: number, patch: Partial<Province["cities"][number]>) {
+    setList((rows) =>
+      rows.map((row, i) =>
+        i === index
+          ? {
+              ...row,
+              cities: row.cities.map((city, n) =>
+                n === cityIndex ? { ...city, ...patch } : city,
+              ),
+            }
+          : row,
+      ),
+    );
+  }
+  return (
+    <>
+      <Head
+        title="استان‌ها و شهرها"
+        description="کد استان و شهر را اصلاح کنید. هر شهر فقط به استان انتخاب‌شده وصل است."
+      />
+      {(error || action.error || localError) && (
+        <div className="error">{error || action.error || localError}</div>
+      )}
+      {data && current ? (
+        <section className="panel stack">
+          <p className="muted">
+            استان را انتخاب کنید، شهرهای همان استان را اضافه یا حذف کنید و کدها
+            را ویرایش کنید. کد شهر سه‌رقمی ذخیره می‌شود و کد استان در شماره
+            عضویت سه‌رقمی می‌شود.
+          </p>
+          <div className="row">
+            <label>
+              استان
+              <select
+                value={String(Math.min(index, list.length - 1))}
+                onChange={(e) => setIndex(Number(e.target.value))}
+              >
+                {list.map((province, i) => (
+                  <option key={province.code + province.name + i} value={i}>
+                    {(province.code
+                      ? toPersianDigits(province.code) + " "
+                      : "") + (province.name || "استان جدید")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setList((rows) => [
+                  ...rows,
+                  { code: "", name: "", cities: [] },
+                ]);
+                setIndex(list.length);
+              }}
+            >
+              <Plus size={16} />
+              استان جدید
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={list.length <= 1}
+              onClick={() => {
+                void confirm({
+                  title: "حذف استان",
+                  message: `استان ${current.name || "انتخاب‌شده"} و همه شهرهای آن حذف شود؟`,
+                  confirmLabel: "حذف",
+                  tone: "danger",
+                }).then((ok) => {
+                  if (!ok) return;
+                  setList((rows) => rows.filter((_, i) => i !== index));
+                  setIndex(0);
+                });
+              }}
+            >
+              حذف استان
+            </Button>
+          </div>
+          <div className="grid two">
+            <label>
+              کد استان
+              <input
+                dir="ltr"
+                value={current.code}
+                onChange={(e) => updateProvince({ code: e.target.value })}
+              />
+            </label>
+            <label>
+              نام استان
+              <input
+                value={current.name}
+                onChange={(e) => updateProvince({ name: e.target.value })}
+              />
+            </label>
+          </div>
+          <div className="row between">
+            <h2>شهرهای {current.name || "این استان"}</h2>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                updateProvince({
+                  cities: [...current.cities, { code: "", name: "" }],
+                })
+              }
+            >
+              <Plus size={16} />
+              شهر جدید
+            </Button>
+          </div>
+          {current.cities.length === 0 ? (
+            <p className="muted">برای این استان هنوز شهری ثبت نشده است.</p>
+          ) : (
+            current.cities.map((city, cityIndex) => (
+              <div className="grid two" key={cityIndex}>
+                <label>
+                  کد شهر
+                  <input
+                    dir="ltr"
+                    value={city.code}
+                    onChange={(e) =>
+                      updateCity(cityIndex, { code: e.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  نام شهر
+                  <input
+                    value={city.name}
+                    onChange={(e) =>
+                      updateCity(cityIndex, { name: e.target.value })
+                    }
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    updateProvince({
+                      cities: current.cities.filter((_, n) => n !== cityIndex),
+                    })
+                  }
+                >
+                  حذف شهر
+                </Button>
+              </div>
+            ))
+          )}
+          <div className="row">
+            <Button
+              disabled={action.busy || JSON.stringify(list) === savedKey}
+              onClick={() => {
+                const parsed = parseRegions(list);
+                if ("error" in parsed) {
+                  setLocalError(parsed.error);
+                  return;
+                }
+                setLocalError("");
+                void action.run("regions", { provinces: parsed.regions });
+              }}
+            >
+              ذخیره فهرست
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setList(defaultRegions());
+                setIndex(0);
+                setLocalError("");
+              }}
+            >
+              بازگشت به فهرست اولیه
+            </Button>
+          </div>
+        </section>
+      ) : (
+        <p>در حال دریافت فهرست…</p>
+      )}
+    </>
+  );
+}
 export function Admin({
   section,
   slug,
@@ -2657,6 +2900,7 @@ export function Admin({
     audit: "audit.read",
     settings: "settings.manage",
     "membership-code": "settings.manage",
+    regions: "settings.manage",
   };
   if (!user.permissions.includes(required[section]))
     return <div className="error">به این بخش دسترسی ندارید.</div>;
@@ -2683,6 +2927,8 @@ export function Admin({
       return <Settings />;
     case "membership-code":
       return <MembershipCodeOrder />;
+    case "regions":
+      return <RegionCatalog />;
     default:
       return <p>صفحه یافت نشد.</p>;
   }

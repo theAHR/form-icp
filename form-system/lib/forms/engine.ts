@@ -6,6 +6,7 @@ import {
   type MembershipCodePart,
   membershipYearDigits,
   persianDigits,
+  type Province,
   provinceLabel,
   resolveCity,
   resolveProvince,
@@ -276,6 +277,7 @@ export function validateAnswers(
   schema: FormSchema,
   input: unknown,
   membershipCodeOrder?: MembershipCodePart[],
+  regions?: Province[],
 ): Record<string, unknown> {
   const errors: z.core.$ZodIssue[] = [];
   const issue = (path: (string | number)[], message: string) =>
@@ -372,13 +374,13 @@ export function validateAnswers(
         continue;
       }
       if (f.optionsSource === "provinces") {
-        const province = resolveProvince(s);
+        const province = resolveProvince(s, regions);
         if (!province) issue(p, "استان از فهرست معتبر انتخاب نشده است.");
         else out[f.key] = provinceLabel(province);
         continue;
       }
       if (f.optionsSource === "cities") {
-        const province = resolveProvince(values.province);
+        const province = resolveProvince(values.province, regions);
         const city = province ? resolveCity(province, s) : undefined;
         if (!city) issue(p, "شهرستان از فهرست همین استان انتخاب نشده است.");
         else out[f.key] = cityLabel(city);
@@ -420,7 +422,7 @@ export function validateAnswers(
   }
   const data = walk(
     schema.fields,
-    withMembershipCode(schema, input, membershipCodeOrder),
+    withMembershipCode(schema, input, membershipCodeOrder, regions),
     [],
   );
   if (errors.length) throw new z.ZodError(errors);
@@ -430,6 +432,7 @@ function withMembershipCode(
   schema: FormSchema,
   input: unknown,
   order?: MembershipCodePart[],
+  regions?: Province[],
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const keys = new Set(schema.fields.map((f) => f.key));
@@ -442,6 +445,7 @@ function withMembershipCode(
   const code = composeMembershipCode(
     input as Record<string, unknown>,
     order,
+    regions,
   );
   if (!code) return input;
   return {
@@ -452,10 +456,11 @@ function withMembershipCode(
 export function answerSchema(
   schema: FormSchema,
   membershipCodeOrder?: MembershipCodePart[],
+  regions?: Province[],
 ) {
   return z.record(z.string(), z.unknown()).transform((v, ctx) => {
     try {
-      return validateAnswers(schema, v, membershipCodeOrder);
+      return validateAnswers(schema, v, membershipCodeOrder, regions);
     } catch (e) {
       if (e instanceof z.ZodError) {
         for (const i of e.issues)

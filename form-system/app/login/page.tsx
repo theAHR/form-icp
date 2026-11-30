@@ -56,7 +56,6 @@ export default function Login() {
                 autoComplete="username"
                 autoFocus
                 required
-                placeholder="admin"
               />
             </div>
 
@@ -70,7 +69,6 @@ export default function Login() {
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   required
-                  placeholder="••••••••••••"
                 />
                 <button
                   type="button"

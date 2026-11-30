@@ -23,6 +23,8 @@ import { audit } from "@/lib/audit";
 import {
   membershipCodeOrderOrDefault,
   parseMembershipCodeOrder,
+  parseRegions,
+  regionsOrDefault,
 } from "@/lib/forms/regions";
 import {
   loadMemberSummary,
@@ -171,9 +173,10 @@ async function handler(
     const v = await db.formVersion.findUniqueOrThrow({
       where: { id: f.currentVersionId },
     });
-    const codeOrder = await db.systemSetting.findUnique({
-      where: { key: "membershipCodeOrder" },
-    });
+    const [codeOrder, regionSetting] = await Promise.all([
+      db.systemSetting.findUnique({ where: { key: "membershipCodeOrder" } }),
+      db.systemSetting.findUnique({ where: { key: "regions" } }),
+    ]);
     return response({
       id: f.id,
       title: f.title,
@@ -181,6 +184,7 @@ async function handler(
       purpose: f.purpose,
       version: v,
       membershipCodeOrder: membershipCodeOrderOrDefault(codeOrder?.value),
+      regions: regionsOrDefault(regionSetting?.value),
     });
   }
   if (route === "submit" && req.method === "POST") {
@@ -268,12 +272,12 @@ async function handler(
       where: { photoId: f.id },
       select: { id: true },
     });
-    if (f.submission) {
+    if (portrait) requirePermission(user, "members.read");
+    else if (f.submission) {
       requirePermission(user, "submissions.read");
       if (f.submission.version.sensitive)
         requirePermission(user, "submissions.sensitive");
-    } else if (portrait) requirePermission(user, "members.read");
-    else check(f.ownerId === user.id, 403, "دسترسی به فایل مجاز نیست.");
+    } else check(f.ownerId === user.id, 403, "دسترسی به فایل مجاز نیست.");
     await audit(db, user.id, "مشاهده فایل", "File", f.id, address);
     const safeName = (f.originalName || "file")
       .replace(/[^\w.\u0600-\u06FF\- ()]/g, "_")
@@ -548,6 +552,27 @@ async function handler(
     return response(await deleteUser(payload, user, address));
   if (route === "members/save")
     return response(await updateMember(payload, user, address));
+  if (route === "regions" && req.method === "POST") {
+    requirePermission(user, "settings.manage");
+    const body = z
+      .object({ provinces: z.array(z.unknown()) })
+      .strict()
+      .parse(payload);
+    const parsed = parseRegions(body.provinces);
+    if ("error" in parsed) check(false, 400, parsed.error);
+    const regions = parsed.regions as unknown as Prisma.InputJsonValue;
+    return response(
+      await transaction(async (tx) => {
+        await tx.systemSetting.upsert({
+          where: { key: "regions" },
+          create: { key: "regions", value: regions },
+          update: { value: regions },
+        });
+        await audit(tx, user.id, "ویرایش استان‌ها و شهرها", "SystemSetting", "regions", address);
+        return { ok: true };
+      }),
+    );
+  }
   if (route === "membership-code-order" && req.method === "POST") {
     requirePermission(user, "settings.manage");
     const order = parseMembershipCodeOrder(

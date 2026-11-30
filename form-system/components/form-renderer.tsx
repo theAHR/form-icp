@@ -28,7 +28,8 @@ import {
   type MembershipCodePart,
   membershipCodeOrderOrDefault,
   membershipYears,
-  provinceOptions,
+  provinceChoices,
+  type Province,
 } from "@/lib/forms/regions";
 
 function fieldError(
@@ -86,6 +87,7 @@ export function FormRenderer({
   preview = false,
   slug,
   membershipCodeOrder = DEFAULT_MEMBERSHIP_CODE_ORDER,
+  regions,
 }: {
   schema: FormSchema;
   onSubmit: (v: Record<string, unknown>) => Promise<void>;
@@ -93,6 +95,7 @@ export function FormRenderer({
   preview?: boolean;
   slug?: string;
   membershipCodeOrder?: MembershipCodePart[];
+  regions?: Province[];
 }) {
   const {
     control,
@@ -103,7 +106,7 @@ export function FormRenderer({
   } = useForm<Record<string, unknown>>({
     defaultValues: initial,
     resolver: zodResolver(
-      answerSchema(schema, membershipCodeOrder),
+      answerSchema(schema, membershipCodeOrder, regions),
     ) as Resolver<Record<string, unknown>>,
   });
   const values = watch();
@@ -129,6 +132,7 @@ export function FormRenderer({
         fileNumber: fileValue,
       },
       codeOrder,
+      regions,
     );
     const shown = code ? toPersianDigits(code) : "";
     if (String(values.membershipNumber ?? "") !== shown)
@@ -140,12 +144,14 @@ export function FormRenderer({
     yearValue,
     fileValue,
     orderKey,
+    regions,
     setValue,
     values.membershipNumber,
   ]);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(0);
   const [fileNames, setFileNames] = useState<Record<string, string>>({});
+  const [previews, setPreviews] = useState<Record<string, string>>({});
   const issues = collectIssues(schema.fields, errors, "", values);
   const showErrors = isSubmitted || issues.length > 0;
 
@@ -347,9 +353,9 @@ export function FormRenderer({
                   f.optionsSource === "jobTypes"
                     ? jobTypes
                     : f.optionsSource === "provinces"
-                      ? provinceOptions
+                      ? provinceChoices(regions)
                       : f.optionsSource === "cities"
-                        ? cityOptions(values.province)
+                        ? cityOptions(values.province, regions)
                         : (f.options ?? []);
                 return (
                   <SearchSelect
@@ -395,6 +401,8 @@ export function FormRenderer({
                   );
                   const result = await res.json();
                   if (!res.ok) throw new Error(result.error);
+                  const preview = URL.createObjectURL(file);
+                  setPreviews((prev) => ({ ...prev, [result.id]: preview }));
                   setFileNames((prev) => ({
                     ...prev,
                     [result.id]: result.name || file.name,
@@ -451,7 +459,10 @@ export function FormRenderer({
                               <div className="photo-card" key={id}>
                                 <div className="image-thumb image-thumb-lg">
                                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img src={"/api/files/" + id} alt="عکس پروفایل" />
+                                  <img
+                                    src={previews[id] || "/api/files/" + id}
+                                    alt="عکس پروفایل"
+                                  />
                                 </div>
                                 <Button
                                   type="button"
