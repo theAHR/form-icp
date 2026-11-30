@@ -16,6 +16,7 @@ export default async function Page({
       "reports",
       "audit",
       "settings",
+      "membership-code",
     ].includes(section)
   )
     notFound();

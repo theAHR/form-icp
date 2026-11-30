@@ -18,6 +18,7 @@ import {
   type FormSchema,
 } from "./forms/engine";
 import { assertTransition } from "./workflow";
+import { membershipCodeOrderOrDefault } from "./forms/regions";
 const id = z.string().min(1).max(64);
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 export async function transaction<T>(fn: (tx: DB) => Promise<T>): Promise<T> {
@@ -138,6 +139,11 @@ function firstPhotoId(data: Record<string, unknown>) {
   if (typeof v === "string" && v) return v;
   if (Array.isArray(v) && typeof v[0] === "string" && v[0]) return v[0];
 }
+function photoList(value: unknown) {
+  if (typeof value === "string" && value) return [value];
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && !!item);
+}
 function memberStatusFromAnswers(data: Record<string, unknown>): MemberStatus {
   return data.membershipStatus === "راکد"
     ? MemberStatus.SUSPENDED
@@ -198,7 +204,14 @@ export async function submit(
       );
     if (v.sensitive) requirePermission(user, "submissions.sensitive");
     const schema = schemaValidator.parse(v.schema);
-    const data = validateAnswers(schema, p.answers);
+    const codeOrder = await tx.systemSetting.findUnique({
+      where: { key: "membershipCodeOrder" },
+    });
+    const data = validateAnswers(
+      schema,
+      p.answers,
+      membershipCodeOrderOrDefault(codeOrder?.value),
+    );
     const member = p.memberId
       ? await tx.member.findUnique({
           where: { id: p.memberId },
@@ -405,12 +418,18 @@ export async function submit(
     // «به‌روزرسانی عکس» ثبت شده بازنویسی نمی‌شود.
     const photoChanged =
       !previousData || photoId !== firstPhotoId(previousData);
-    if (photoId && photoChanged) {
-      const photo = files.find((f) => f.id === photoId);
-      if (photo)
+    if (photoChanged) {
+      if (photoId) {
+        const photo = files.find((f) => f.id === photoId);
+        if (photo)
+          await tx.person.update({
+            where: { id: person.id },
+            data: { photoId },
+          });
+      } else
         await tx.person.update({
           where: { id: person.id },
-          data: { photoId },
+          data: { photoId: null },
         });
     }
     let createdMemberId = member?.id;
@@ -661,7 +680,7 @@ export async function updateMember(input: unknown, user: Actor, ip: string) {
       status: z.nativeEnum(MemberStatus).optional(),
       expirationDate: z.iso.date().optional(),
       membershipType: z.string().min(1).max(100).optional(),
-      photoId: id.optional(),
+      photoId: id.nullable().optional(),
       dormantReason: z.enum(["فوت", "استعفا", "لغو عضویت"]).optional(),
       dormantReasonDetail: z.string().max(2000).optional(),
     })
@@ -670,19 +689,50 @@ export async function updateMember(input: unknown, user: Actor, ip: string) {
   return transaction(async (tx) => {
     const m = await tx.member.findUnique({
       where: { id: p.id },
-      include: { request: { include: { primarySubmission: true } } },
+      include: {
+        person: { select: { photoId: true } },
+        request: { include: { primarySubmission: true } },
+      },
     });
     check(m, 404, "عضو یافت نشد.");
-    if (p.photoId) {
-      const f = await tx.file.findUnique({ where: { id: p.photoId } });
-      check(
-        f && (f.ownerId === user.id || f.submissionId),
-        403,
-        "عکس متعلق به کاربر دیگری است.",
-      );
+    if (p.photoId !== undefined) {
+      if (p.photoId) {
+        const f = await tx.file.findUnique({ where: { id: p.photoId } });
+        check(
+          f && (f.ownerId === user.id || f.submissionId),
+          403,
+          "عکس متعلق به کاربر دیگری است.",
+        );
+      }
       await tx.person.update({
         where: { id: m.personId },
         data: { photoId: p.photoId },
+      });
+      const submission = m.request.primarySubmission;
+      const current = (submission.data as Record<string, unknown>) ?? {};
+      const previous = m.person.photoId;
+      const kept = photoList(current.profilePhotos).filter(
+        (item) => item !== previous && item !== p.photoId,
+      );
+      const profilePhotos = p.photoId ? [p.photoId, ...kept] : kept;
+      const data = { ...current, profilePhotos };
+      await tx.formSubmission.update({
+        where: { id: submission.id },
+        data: { data: json(data) },
+      });
+      await tx.formSubmissionValue.upsert({
+        where: {
+          submissionId_fieldKey: {
+            submissionId: submission.id,
+            fieldKey: "profilePhotos",
+          },
+        },
+        create: {
+          submissionId: submission.id,
+          fieldKey: "profilePhotos",
+          value: json(profilePhotos),
+        },
+        update: { value: json(profilePhotos) },
       });
     }
     if (p.status === MemberStatus.SUSPENDED) {
@@ -760,7 +810,7 @@ export async function updateMember(input: unknown, user: Actor, ip: string) {
     await audit(tx, user.id, "به‌روزرسانی عضو", "Member", m.id, ip, {
       status: nextStatus,
       ...(p.status && p.status !== m.status ? { statusChanged: true } : {}),
-      ...(p.photoId ? { photo: true } : {}),
+      ...(p.photoId !== undefined ? { photo: p.photoId ? true : "cleared" } : {}),
       ...(p.expirationDate ? { expirationDate: p.expirationDate } : {}),
       ...(p.membershipType ? { membershipType: p.membershipType } : {}),
     });

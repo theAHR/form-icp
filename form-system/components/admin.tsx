@@ -10,6 +10,7 @@ import {
   Search,
   Download,
   MoreHorizontal,
+  Printer,
 } from "lucide-react";
 import { api, errorMessage, statuses } from "@/lib/client";
 import { date, dateTime, toPersianDigits } from "@/lib/utils";
@@ -28,6 +29,13 @@ import { PersianDateInput } from "./persian-date-input";
 import { useConfirm } from "./confirm-dialog";
 import { auditActionLabel, auditEntityLabel } from "@/lib/audit-labels";
 import { roleLabels } from "@/lib/permissions";
+import {
+  composeMembershipCode,
+  DEFAULT_MEMBERSHIP_CODE_ORDER,
+  MEMBERSHIP_CODE_PART_LABELS,
+  type MembershipCodePart,
+  membershipCodeOrderOrDefault,
+} from "@/lib/forms/regions";
 interface Person {
   id: string;
   firstName: string;
@@ -461,6 +469,7 @@ function FillForm({
 }) {
   const { data, error } = useLoad<{
     version: { id: string; schema: FormSchema };
+    membershipCodeOrder?: MembershipCodePart[];
   }>("public-form/" + slug);
   return (
     <>
@@ -470,6 +479,7 @@ function FillForm({
           schema={data.version.schema}
           initial={initial}
           slug={slug}
+          membershipCodeOrder={data.membershipCodeOrder}
           onSubmit={async (answers) => {
             await api("submit", {
               versionId: data.version.id,
@@ -997,8 +1007,71 @@ interface MemberDetail {
   }[];
   timeline?: TimelineEvent[];
 }
+function CardPreview({ id, onClose }: { id: string; onClose: () => void }) {
+  const front = "/api/member/" + encodeURIComponent(id) + "/card?side=front";
+  const back = "/api/member/" + encodeURIComponent(id) + "/card?side=back";
+  return (
+    <Modal title="کارت عضویت" onClose={onClose} wide>
+      <div className="card-preview">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={front} alt="روی کارت" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={back} alt="پشت کارت" />
+      </div>
+      <Button
+        onClick={() =>
+          window.open(
+            "/api/member/" + encodeURIComponent(id) + "/card-print",
+            "_blank",
+          )
+        }
+      >
+        <Printer size={16} />
+        چاپ روی چاپگر
+      </Button>
+    </Modal>
+  );
+}
+function MemberHistory({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data, error } = useLoad<{
+    memberName: string;
+    membershipNumber: string;
+    registrarName: string;
+    entries: { id: string; at: string; actorName: string; action: string }[];
+  }>("member/" + encodeURIComponent(id) + "/history");
+  return (
+    <Modal title="تاریخچه" onClose={onClose} wide>
+      {!data ? (
+        <p>{error || "در حال دریافت تاریخچه…"}</p>
+      ) : (
+        <>
+          <p className="muted">
+            {data.memberName} · کد عضویت{" "}
+            {toPersianDigits(data.membershipNumber)} · ثبت‌کننده:{" "}
+            {data.registrarName}
+          </p>
+          <Table
+            headers={["کاربر", "عملیات", "تاریخ"]}
+            empty={!data.entries.length}
+          >
+            {data.entries.map((e) => (
+              <tr key={e.id}>
+                <td>{e.actorName}</td>
+                <td>{e.action}</td>
+                <td>{dateTime(e.at)}</td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
+    </Modal>
+  );
+}
 function MemberView({ id, onClose }: { id: string; onClose: () => void }) {
+  const user = useUser();
   const { data, error } = useLoad<MemberDetail>("member/" + id);
+  const [cardOpen, setCardOpen] = useState(false);
+  const canPrint = user.roles.includes("SUPER_ADMIN");
   if (!data)
     return <div className="panel">{error || "در حال دریافت پرونده…"}</div>;
   const submission = data.primarySubmission;
@@ -1008,6 +1081,12 @@ function MemberView({ id, onClose }: { id: string; onClose: () => void }) {
         title={data.membershipNumber}
         description={data.person.firstName + " " + data.person.lastName}
       >
+        {canPrint && (
+          <Button onClick={() => setCardOpen(true)}>
+            <Printer size={16} />
+            چاپ کارت
+          </Button>
+        )}
         <Button variant="outline" onClick={onClose}>
           بازگشت به فهرست
         </Button>
@@ -1083,6 +1162,9 @@ function MemberView({ id, onClose }: { id: string; onClose: () => void }) {
         <Answers fields={submission.version.schema.fields} data={submission.data} />
       </section>
       <CaseTimeline events={data.timeline ?? []} />
+      {cardOpen && canPrint && (
+        <CardPreview id={id} onClose={() => setCardOpen(false)} />
+      )}
     </>
   );
 }
@@ -1101,6 +1183,8 @@ function Records() {
   const [applied, setApplied] = useState(draft);
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState<string>();
+  const [historyId, setHistoryId] = useState<string>();
+  const [cardId, setCardId] = useState<string>();
   const [photoEdit, setPhotoEdit] = useState<MemberRow>();
   const [statusEdit, setStatusEdit] = useState<MemberRow>();
   const [fullEdit, setFullEdit] = useState<MemberDetail>();
@@ -1334,6 +1418,28 @@ function Records() {
                       label: "جزئیات کامل پرونده",
                       onClick: () => setDetail(r.id),
                     },
+                    {
+                      label: "خلاصه پرونده",
+                      onClick: () =>
+                        window.open(
+                          "/api/member/" +
+                            encodeURIComponent(r.id) +
+                            "/summary",
+                          "_blank",
+                        ),
+                    },
+                    {
+                      label: "تاریخچه",
+                      onClick: () => setHistoryId(r.id),
+                    },
+                    ...(user.roles.includes("SUPER_ADMIN")
+                      ? [
+                          {
+                            label: "چاپ کارت",
+                            onClick: () => setCardId(r.id),
+                          },
+                        ]
+                      : []),
                     ...(user.permissions.includes("members.write")
                       ? [
                           {
@@ -1371,28 +1477,28 @@ function Records() {
         </Table>
         <Pager page={page} setPage={setPage} total={data?.total} />
       </div>
+      {historyId && (
+        <MemberHistory
+          id={historyId}
+          onClose={() => setHistoryId(undefined)}
+        />
+      )}
+      {cardId && user.roles.includes("SUPER_ADMIN") && (
+        <CardPreview id={cardId} onClose={() => setCardId(undefined)} />
+      )}
       {photoEdit && (
         <Modal
           title="به‌روزرسانی عکس"
           onClose={() => setPhotoEdit(undefined)}
         >
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const d = new FormData(e.currentTarget);
-              const photoId = d.get("photoId");
-              if (!photoId) return;
-              void action.run("members/save", {
-                id: photoEdit.id,
-                photoId,
-              });
-            }}
-          >
-            <ImageUpload name="photoId" label="عکس جدید عضو" />
-            {action.error && <div className="error">{action.error}</div>}
-            <Button disabled={action.busy}>ذخیره عکس</Button>
-          </form>
+          <MemberPhotoForm
+            currentId={photoEdit.person.photoId}
+            busy={action.busy}
+            error={action.error}
+            onSave={(photoId) =>
+              action.run("members/save", { id: photoEdit.id, photoId })
+            }
+          />
         </Modal>
       )}
       {statusEdit && (
@@ -1470,7 +1576,10 @@ function Records() {
             slug={fullEdit.primarySubmission.version.form.slug}
             memberId={fullEdit.id}
             supersedesId={fullEdit.primarySubmission.id}
-            initial={fullEdit.primarySubmission.data}
+            initial={withMemberPhoto(
+              fullEdit.primarySubmission.data,
+              fullEdit.person.photoId,
+            )}
             onDone={() => {
               setFullEdit(undefined);
               reload();
@@ -1479,6 +1588,101 @@ function Records() {
         </Modal>
       )}
     </>
+  );
+}
+function withMemberPhoto(
+  data: Record<string, unknown>,
+  photoId?: string,
+) {
+  if (!photoId) return data;
+  const current = data.profilePhotos;
+  const list = Array.isArray(current)
+    ? current.filter((item): item is string => typeof item === "string" && !!item)
+    : typeof current === "string" && current
+      ? [current]
+      : [];
+  if (list.includes(photoId)) return data;
+  return { ...data, profilePhotos: [photoId, ...list] };
+}
+function MemberPhotoForm({
+  currentId,
+  busy,
+  error,
+  onSave,
+}: {
+  currentId?: string;
+  busy: boolean;
+  error: string;
+  onSave: (photoId: string | null) => void;
+}) {
+  const [photoId, setPhotoId] = useState<string | null>(currentId || null);
+  const [dirty, setDirty] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  return (
+    <div className="stack">
+      {photoId ? (
+        <div className="photo-gallery">
+          <div className="photo-card">
+            <div className="image-thumb image-thumb-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={"/api/files/" + photoId} alt="عکس فعلی عضو" />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setPhotoId(null);
+                setDirty(true);
+              }}
+            >
+              حذف عکس
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="muted">عکسی ثبت نشده است.</p>
+      )}
+      <label className="button btn-outline photo-add">
+        {photoId ? "جایگزینی عکس" : "افزودن عکس"}
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            setUploading(true);
+            setUploadError("");
+            try {
+              const body = new FormData();
+              body.append("file", file);
+              const res = await fetch("/api/upload", { method: "POST", body });
+              const value = await res.json();
+              if (!res.ok) throw new Error(value.error);
+              setPhotoId(value.id);
+              setDirty(true);
+            } catch (err) {
+              setUploadError(errorMessage(err));
+            } finally {
+              setUploading(false);
+            }
+          }}
+        />
+      </label>
+      <small>
+        {uploading
+          ? "در حال بارگذاری…"
+          : "JPEG / PNG / WebP، حداکثر ۵ مگابایت"}
+      </small>
+      {(error || uploadError) && (
+        <div className="error">{error || uploadError}</div>
+      )}
+      <Button disabled={busy || uploading || !dirty} onClick={() => onSave(photoId)}>
+        ذخیره عکس
+      </Button>
+    </div>
   );
 }
 export function ImageUpload({ name, label }: { name: string; label: string }) {
@@ -1717,6 +1921,129 @@ function Audit() {
         </Table>
         <Pager page={page} setPage={setPage} total={data?.total} />
       </div>
+    </>
+  );
+}
+function MembershipCodeOrder() {
+  const { data, error, reload } =
+    useLoad<PageData<{ key: string; value: unknown }>>("settings");
+  const saved = membershipCodeOrderOrDefault(
+    data?.items.find((s) => s.key === "membershipCodeOrder")?.value,
+  );
+  const [order, setOrder] = useState<MembershipCodePart[]>(saved);
+  const [savedKey, setSavedKey] = useState("");
+  useEffect(() => {
+    const key = saved.join(",");
+    if (key !== savedKey) {
+      setOrder(saved);
+      setSavedKey(key);
+    }
+  }, [saved, savedKey]);
+  const action = useAction(reload);
+  const preview = composeMembershipCode(
+    {
+      province: "تهران",
+      city: "تهران",
+      membershipYear: "1405",
+      fileNumber: "13306",
+    },
+    order,
+  );
+  function move(index: number, direction: -1 | 1) {
+    const next = [...order];
+    const target = index + direction;
+    if (target < 0 || target >= next.length) return;
+    const current = next[index];
+    const other = next[target];
+    if (!current || !other) return;
+    next[index] = other;
+    next[target] = current;
+    setOrder(next);
+  }
+  const seen: Record<MembershipCodePart, number> = {
+    city: 0,
+    file: 0,
+    year: 0,
+    province: 0,
+  };
+  return (
+    <>
+      <Head
+        title="ترتیب کد عضویت"
+        description="ترتیب اجزای کد عضویت را برای فرم ثبت مشخص کنید. این بخش فقط برای مدیر سیستم است."
+      />
+      {(error || action.error) && (
+        <div className="error">{error || action.error}</div>
+      )}
+      {data ? (
+        <section className="panel stack">
+          <p className="muted">
+            هر جزء را با دکمه‌های بالا و پایین جابه‌جا کنید. کد شهرستان دو بار
+            در ترتیب پیش‌فرض می‌آید. سال همیشه دو رقم آخر است و کد استان
+            سه‌رقمی ذخیره می‌شود.
+          </p>
+          {order.map((part, index) => {
+            seen[part] += 1;
+            const label =
+              MEMBERSHIP_CODE_PART_LABELS[part] +
+              (part === "city" ? " " + toPersianDigits(seen[part]) : "");
+            return (
+              <div className="row between" key={part + index}>
+                <strong>
+                  {toPersianDigits(index + 1)}. {label}
+                </strong>
+                <span className="row">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={index === 0}
+                    onClick={() => move(index, -1)}
+                  >
+                    بالاتر
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={index === order.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    پایین‌تر
+                  </Button>
+                </span>
+              </div>
+            );
+          })}
+          <p>
+            ترتیب فعلی:{" "}
+            {order.map((part) => MEMBERSHIP_CODE_PART_LABELS[part]).join(" + ")}
+          </p>
+          <p>
+            نمونه برای تهران، شهرستان تهران، سال ۱۴۰۵ و شماره پرونده ۱۳۳۰۶:{" "}
+            <strong dir="ltr">{toPersianDigits(preview)}</strong>
+          </p>
+          <div className="row">
+            <Button
+              disabled={action.busy || order.join(",") === saved.join(",")}
+              onClick={() =>
+                void action.run("membership-code-order", { order })
+              }
+            >
+              ذخیره ترتیب
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setOrder([...DEFAULT_MEMBERSHIP_CODE_ORDER])}
+            >
+              بازگشت به ترتیب پیش‌فرض
+            </Button>
+          </div>
+        </section>
+      ) : (
+        <p>در حال بارگذاری…</p>
+      )}
     </>
   );
 }
@@ -2329,6 +2656,7 @@ export function Admin({
     reports: "reports.export",
     audit: "audit.read",
     settings: "settings.manage",
+    "membership-code": "settings.manage",
   };
   if (!user.permissions.includes(required[section]))
     return <div className="error">به این بخش دسترسی ندارید.</div>;
@@ -2353,6 +2681,8 @@ export function Admin({
       return <Audit />;
     case "settings":
       return <Settings />;
+    case "membership-code":
+      return <MembershipCodeOrder />;
     default:
       return <p>صفحه یافت نشد.</p>;
   }

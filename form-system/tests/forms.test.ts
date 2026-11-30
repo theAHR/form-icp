@@ -9,6 +9,7 @@ import {
 import { changedFieldLabels } from "../lib/forms/engine";
 import { memberPersonalInfo } from "../lib/forms/schemas/member-personal-info";
 import { patchMemberFormSchema } from "../lib/forms/schemas/member-form-patch";
+import { composeMembershipCode, persianDigits } from "../lib/forms/regions";
 import { assertTransition } from "../lib/workflow";
 import { hasPermission, rolePermissions } from "../lib/permissions";
 import { csv } from "../lib/queries";
@@ -252,10 +253,121 @@ describe("member form updates", () => {
     expect(patchMemberFormSchema(first.schema).changes).toEqual([]);
     expect(old.fields[0].children?.length).toBe(2);
   });
+  it("builds the membership code from province, city, year and acceptor", () => {
+    expect(
+      composeMembershipCode({
+        province: "تهران",
+        city: "تهران",
+        membershipYear: "۱۳۸۷",
+        fileNumber: "۱۳۳۰۶",
+      }),
+    ).toBe("0011330600187007");
+    expect(
+      composeMembershipCode({
+        province: "۰۷ تهران",
+        city: "۲۰۲ شهریار",
+        membershipYear: "1405",
+        fileNumber: "15864",
+      }),
+    ).toBe("2021586420205007");
+    expect(
+      composeMembershipCode(
+        {
+          province: "تهران",
+          city: "تهران",
+          membershipYear: "1387",
+          fileNumber: "13306",
+        },
+        ["province", "year", "file", "city", "city"],
+      ),
+    ).toBe("0078713306001001");
+    const parsed = schemaValidator.parse({
+      fields: [
+        {
+          key: "province",
+          type: "searchSelect",
+          label: "نام استان",
+          required: true,
+          optionsSource: "provinces",
+        },
+        {
+          key: "city",
+          type: "searchSelect",
+          label: "نام شهرستان",
+          required: true,
+          optionsSource: "cities",
+        },
+        {
+          key: "membershipYear",
+          type: "select",
+          label: "سال عضویت",
+          required: true,
+          optionsSource: "membershipYears",
+        },
+        {
+          key: "fileNumber",
+          type: "text",
+          label: "شماره پرونده",
+          required: true,
+          pattern: "digits",
+        },
+        {
+          key: "membershipNumber",
+          type: "text",
+          label: "کد عضویت",
+          required: true,
+          readOnly: true,
+        },
+      ],
+    });
+    expect(
+      validateAnswers(parsed, {
+        province: "تهران",
+        city: "تهران",
+        membershipYear: "1387",
+        fileNumber: "13306",
+        membershipNumber: "دستکاری",
+      }).membershipNumber,
+    ).toBe(persianDigits("0011330600187007"));
+    expect(() =>
+      validateAnswers(parsed, {
+        province: "تهران",
+        city: "شیراز",
+        membershipYear: "1387",
+        fileNumber: "13306",
+      }),
+    ).toThrow();
+  });
+  it("moves province and city into the membership code on an older form", () => {
+    const old: FormSchema = {
+      fields: [
+        { key: "membershipNumber", type: "text", label: "شماره عضویت", required: true },
+        { key: "province", type: "text", label: "نام استان" },
+        { key: "city", type: "text", label: "نام شهرستان" },
+      ],
+    };
+    const first = patchMemberFormSchema(old);
+    expect(first.changes).toContain(
+      "کد عضویت از استان، شهرستان، سال عضویت و شماره پرونده ساخته می‌شود",
+    );
+    expect(first.schema.fields.map((f) => f.key)).toEqual([
+      "province",
+      "city",
+      "membershipYear",
+      "fileNumber",
+      "membershipCodeHint",
+      "membershipNumber",
+    ]);
+    expect(first.schema.fields.find((f) => f.key === "membershipNumber")?.readOnly).toBe(
+      true,
+    );
+    expect(schemaValidator.safeParse(first.schema).success).toBe(true);
+    expect(patchMemberFormSchema(first.schema).changes).toEqual([]);
+  });
   it("lists changed field labels between two answers", () => {
     const s = schemaValidator.parse(memberPersonalInfo);
     const before = { firstName: "علی", nationalId: "0012345678", skills: "" };
     const after = { firstName: "علی", nationalId: "0084575948", city: "قم" };
-    expect(changedFieldLabels(s, before, after)).toEqual(["کدملی", "نام شهرستان"]);
+    expect(changedFieldLabels(s, before, after)).toEqual(["نام شهرستان", "کدملی"]);
   });
 });

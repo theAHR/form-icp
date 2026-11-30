@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   useForm,
   Controller,
@@ -20,6 +20,16 @@ import { toPersianDigits } from "@/lib/utils";
 import { PersianDateInput } from "./persian-date-input";
 import { SearchSelect } from "./search-select";
 import { jobTypes } from "@/lib/forms/job-types";
+import {
+  cityOptions,
+  composeMembershipCode,
+  DEFAULT_MEMBERSHIP_CODE_ORDER,
+  MEMBERSHIP_CODE_PART_LABELS,
+  type MembershipCodePart,
+  membershipCodeOrderOrDefault,
+  membershipYears,
+  provinceOptions,
+} from "@/lib/forms/regions";
 
 function fieldError(
   errors: FieldErrors<Record<string, unknown>>,
@@ -75,12 +85,14 @@ export function FormRenderer({
   initial = {},
   preview = false,
   slug,
+  membershipCodeOrder = DEFAULT_MEMBERSHIP_CODE_ORDER,
 }: {
   schema: FormSchema;
   onSubmit: (v: Record<string, unknown>) => Promise<void>;
   initial?: Record<string, unknown>;
   preview?: boolean;
   slug?: string;
+  membershipCodeOrder?: MembershipCodePart[];
 }) {
   const {
     control,
@@ -90,11 +102,47 @@ export function FormRenderer({
     formState: { errors, isSubmitting, isSubmitted },
   } = useForm<Record<string, unknown>>({
     defaultValues: initial,
-    resolver: zodResolver(answerSchema(schema)) as Resolver<
-      Record<string, unknown>
-    >,
+    resolver: zodResolver(
+      answerSchema(schema, membershipCodeOrder),
+    ) as Resolver<Record<string, unknown>>,
   });
   const values = watch();
+  const provinceValue = String(values.province ?? "");
+  const cityValue = String(values.city ?? "");
+  const yearValue = String(values.membershipYear ?? "");
+  const fileValue = String(values.fileNumber ?? values.acceptorNumber ?? "");
+  const codeOrder = membershipCodeOrderOrDefault(membershipCodeOrder);
+  const orderKey = codeOrder.join(",");
+  useEffect(() => {
+    if (
+      !schema.fields.some(
+        (f) => f.key === "fileNumber" || f.key === "acceptorNumber",
+      )
+    )
+      return;
+    if (!provinceValue && !cityValue && !yearValue && !fileValue) return;
+    const code = composeMembershipCode(
+      {
+        province: provinceValue,
+        city: cityValue,
+        membershipYear: yearValue,
+        fileNumber: fileValue,
+      },
+      codeOrder,
+    );
+    const shown = code ? toPersianDigits(code) : "";
+    if (String(values.membershipNumber ?? "") !== shown)
+      setValue("membershipNumber", shown);
+  }, [
+    schema,
+    provinceValue,
+    cityValue,
+    yearValue,
+    fileValue,
+    orderKey,
+    setValue,
+    values.membershipNumber,
+  ]);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(0);
   const [fileNames, setFileNames] = useState<Record<string, string>>({});
@@ -268,35 +316,61 @@ export function FormRenderer({
                     ))}
                   </div>
                 );
-              if (f.type === "select")
+              if (f.type === "select") {
+                const years = f.optionsSource === "membershipYears";
                 return (
                   <select
-                    {...field}
                     id={name}
                     value={String(field.value ?? "")}
                     aria-invalid={!!err}
                     className={err ? "input-invalid" : undefined}
+                    onChange={(e) => field.onChange(e.target.value)}
+                    onBlur={field.onBlur}
                   >
                     <option value="">انتخاب کنید</option>
-                    {f.options?.map((o) => (
-                      <option key={o}>{o}</option>
-                    ))}
+                    {years
+                      ? membershipYears().map((year) => (
+                          <option key={year} value={year}>
+                            {toPersianDigits(year)}
+                          </option>
+                        ))
+                      : f.options?.map((o) => (
+                          <option key={o} value={o}>
+                            {o}
+                          </option>
+                        ))}
                   </select>
                 );
-              if (f.type === "searchSelect")
+              }
+              if (f.type === "searchSelect") {
+                const options =
+                  f.optionsSource === "jobTypes"
+                    ? jobTypes
+                    : f.optionsSource === "provinces"
+                      ? provinceOptions
+                      : f.optionsSource === "cities"
+                        ? cityOptions(values.province)
+                        : (f.options ?? []);
                 return (
                   <SearchSelect
                     id={name}
                     value={String(field.value ?? "")}
-                    options={
-                      f.optionsSource === "jobTypes" ? jobTypes : (f.options ?? [])
+                    options={options}
+                    placeholder={
+                      f.optionsSource === "cities" && !values.province
+                        ? "اول استان را انتخاب کنید"
+                        : (f.placeholder ?? "جستجو و انتخاب…")
                     }
-                    placeholder={f.placeholder ?? "جستجو و انتخاب نوع شغل…"}
                     invalid={!!err}
-                    onChange={field.onChange}
+                    onChange={(value) => {
+                      field.onChange(value);
+                      if (f.optionsSource === "provinces" && value !== field.value)
+                        setValue("city", "");
+                    }}
                     onBlur={field.onBlur}
                   />
                 );
+              }
               if (["image", "file"].includes(f.type)) {
                 const isDoc = f.type === "file";
                 const multi = (f.max ?? 1) > 1;
@@ -337,41 +411,97 @@ export function FormRenderer({
                 };
                 return (
                   <div>
-                    {ids.length < limit && (
-                      <input
-                        id={name}
-                        type="file"
-                        multiple={isDoc && multi}
-                        accept={
-                          isDoc
-                            ? ".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx,.xls,.xlsx,.zip,.txt,application/pdf,image/*"
-                            : "image/jpeg,image/png,image/webp"
-                        }
-                        disabled={preview}
-                        aria-invalid={!!err}
-                        className={err ? "input-invalid" : undefined}
-                        onChange={async (e) => {
-                          const list = Array.from(e.target.files ?? []);
-                          e.target.value = "";
-                          if (!list.length) return;
-                          const room = limit - ids.length;
-                          const batch = list.slice(0, room);
-                          setUploading((n) => n + batch.length);
-                          try {
-                            const uploaded: string[] = [];
-                            for (const file of batch) {
-                              uploaded.push(await uploadOne(file));
+                    {isDoc ? (
+                      ids.length < limit && (
+                        <input
+                          id={name}
+                          type="file"
+                          multiple={multi}
+                          accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx,.xls,.xlsx,.zip,.txt,application/pdf,image/*"
+                          disabled={preview}
+                          aria-invalid={!!err}
+                          className={err ? "input-invalid" : undefined}
+                          onChange={async (e) => {
+                            const list = Array.from(e.target.files ?? []);
+                            e.target.value = "";
+                            if (!list.length) return;
+                            const room = limit - ids.length;
+                            const batch = list.slice(0, room);
+                            setUploading((n) => n + batch.length);
+                            try {
+                              const uploaded: string[] = [];
+                              for (const file of batch)
+                                uploaded.push(await uploadOne(file));
+                              field.onChange(
+                                multi ? [...ids, ...uploaded] : (uploaded[0] ?? ""),
+                              );
+                            } catch (e) {
+                              setError(errorMessage(e));
+                            } finally {
+                              setUploading((n) => n - batch.length);
                             }
-                            if (multi)
-                              field.onChange([...ids, ...uploaded]);
-                            else field.onChange(uploaded[0] ?? "");
-                          } catch (e) {
-                            setError(errorMessage(e));
-                          } finally {
-                            setUploading((n) => n - batch.length);
-                          }
-                        }}
-                      />
+                          }}
+                        />
+                      )
+                    ) : (
+                      <>
+                        {!!ids.length && (
+                          <div className="photo-gallery">
+                            {ids.map((id) => (
+                              <div className="photo-card" key={id}>
+                                <div className="image-thumb image-thumb-lg">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={"/api/files/" + id} alt="عکس پروفایل" />
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={preview}
+                                  onClick={() => removeId(id)}
+                                >
+                                  حذف عکس
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {ids.length < limit && (
+                          <label className={preview ? "button btn-outline photo-add is-disabled" : "button btn-outline photo-add"}>
+                            {ids.length ? "افزودن عکس" : "انتخاب عکس"}
+                            <input
+                              id={name}
+                              type="file"
+                              multiple={multi}
+                              accept="image/jpeg,image/png,image/webp"
+                              disabled={preview}
+                              aria-invalid={!!err}
+                              onChange={async (e) => {
+                                const list = Array.from(e.target.files ?? []);
+                                e.target.value = "";
+                                if (!list.length) return;
+                                const room = limit - ids.length;
+                                const batch = list.slice(0, room);
+                                setUploading((n) => n + batch.length);
+                                try {
+                                  const uploaded: string[] = [];
+                                  for (const file of batch)
+                                    uploaded.push(await uploadOne(file));
+                                  field.onChange(
+                                    multi
+                                      ? [...ids, ...uploaded]
+                                      : (uploaded[0] ?? ""),
+                                  );
+                                } catch (e) {
+                                  setError(errorMessage(e));
+                                } finally {
+                                  setUploading((n) => n - batch.length);
+                                }
+                              }}
+                            />
+                          </label>
+                        )}
+                      </>
                     )}
                     <small>
                       {isDoc
@@ -384,46 +514,30 @@ export function FormRenderer({
                         ? ` · ${toPersianDigits(ids.length)} فایل`
                         : ""}
                     </small>
-                    {!!ids.length &&
-                      (isDoc ? (
-                        <ul className="file-list">
-                          {ids.map((id) => (
-                            <li key={id}>
-                              <a
-                                href={"/api/files/" + id}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                {fileNames[id] || "دانلود مدرک"}
-                              </a>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => removeId(id)}
-                              >
-                                حذف
-                              </Button>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <div className="image-thumbs">
-                          {ids.map((id) => (
-                            <div className="image-thumb" key={id}>
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={"/api/files/" + id} alt="" />
-                              <button
-                                type="button"
-                                aria-label="حذف تصویر"
-                                onClick={() => removeId(id)}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      ))}
+                    {!!ids.length && isDoc && (
+                      <ul className="file-list">
+                        {ids.map((id) => (
+                          <li key={id}>
+                            <a
+                              href={"/api/files/" + id}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {fileNames[id] || "دانلود مدرک"}
+                            </a>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={preview}
+                              onClick={() => removeId(id)}
+                            >
+                              حذف
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 );
               }
@@ -436,6 +550,29 @@ export function FormRenderer({
                     onBlur={field.onBlur}
                     invalid={!!err}
                   />
+                );
+              if (f.readOnly)
+                return (
+                  <>
+                    <input
+                      id={name}
+                      readOnly
+                      value={toPersianDigits(String(field.value ?? ""))}
+                      placeholder={
+                        f.placeholder
+                          ? toPersianDigits(f.placeholder)
+                          : undefined
+                      }
+                      aria-invalid={!!err}
+                    />
+                    {f.key === "membershipNumber" ? (
+                      <small>
+                        {codeOrder
+                          .map((part) => MEMBERSHIP_CODE_PART_LABELS[part])
+                          .join(" + ")}
+                      </small>
+                    ) : null}
+                  </>
                 );
               const numericLike = [
                 "phone",

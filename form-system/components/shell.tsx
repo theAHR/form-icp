@@ -10,6 +10,7 @@ import {
   UserCog,
   ChartNoAxesCombined,
   History,
+  ListOrdered,
   Settings,
   LogOut,
   ShieldCheck,
@@ -86,6 +87,13 @@ const nav: NavEntry[] = [
     label: "رویدادها",
     Icon: History,
     permission: "audit.read",
+  },
+  {
+    kind: "link",
+    href: "membership-code",
+    label: "ترتیب کد عضویت",
+    Icon: ListOrdered,
+    permission: "settings.manage",
   },
   {
     kind: "link",

@@ -435,6 +435,41 @@ small,
   height: 100%;
   object-fit: cover;
 }
+.image-thumb-lg {
+  width: 148px;
+  height: 190px;
+}
+.photo-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+.photo-card {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.photo-add {
+  position: relative;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+label.photo-add > input[type="file"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+.photo-add.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
 .image-thumb button {
   position: absolute;
   top: 4px;
@@ -1290,6 +1325,18 @@ tbody tr.row-clickable:active {
   max-width: min(1100px, 96vw);
   max-height: 90vh;
   overflow: auto;
+}
+.card-preview {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0 18px;
+}
+.card-preview img {
+  width: min(100%, 720px);
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #fff;
 }
 .confirm-dialog {
   max-width: 440px;

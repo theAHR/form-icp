@@ -1,5 +1,15 @@
 import { z } from "zod";
 import { isJobType } from "./job-types";
+import {
+  cityLabel,
+  composeMembershipCode,
+  type MembershipCodePart,
+  membershipYearDigits,
+  persianDigits,
+  provinceLabel,
+  resolveCity,
+  resolveProvince,
+} from "./regions";
 export const fieldTypes = [
   "text",
   "textarea",
@@ -22,12 +32,17 @@ export const fieldTypes = [
   "repeater",
 ] as const;
 export type FieldType = (typeof fieldTypes)[number];
-export type OptionsSource = "jobTypes";
+export type OptionsSource =
+  | "jobTypes"
+  | "provinces"
+  | "cities"
+  | "membershipYears";
 export interface Field {
   key: string;
   type: FieldType;
   label: string;
   required?: boolean;
+  readOnly?: boolean;
   placeholder?: string;
   options?: string[];
   optionsSource?: OptionsSource;
@@ -58,9 +73,12 @@ const fieldSchema: z.ZodType<Field> = z.lazy(() =>
       type: z.enum(fieldTypes),
       label: z.string().min(1).max(1000),
       required: z.boolean().optional(),
+      readOnly: z.boolean().optional(),
       placeholder: z.string().max(200).optional(),
       options: z.array(z.string().min(1).max(150)).max(100).optional(),
-      optionsSource: z.enum(["jobTypes"]).optional(),
+      optionsSource: z
+        .enum(["jobTypes", "provinces", "cities", "membershipYears"])
+        .optional(),
       min: z.number().min(0).max(1000000000).optional(),
       max: z.number().min(0).max(1000000000).optional(),
       minLength: z.number().int().min(0).max(10000).optional(),
@@ -120,20 +138,41 @@ export const schemaValidator = z
           f.minLength > f.maxLength
         )
           ctx.addIssue({ code: "custom", message: "طول حداقل نامعتبر است." });
+        const choice = [
+          "select",
+          "radio",
+          "multiSelect",
+          "checkboxGroup",
+        ].includes(f.type);
         if (
-          ["select", "radio", "multiSelect", "checkboxGroup"].includes(
-            f.type,
-          ) &&
+          choice &&
+          f.optionsSource !== "membershipYears" &&
           (!f.options?.length || new Set(f.options).size !== f.options.length)
         )
           ctx.addIssue({
             code: "custom",
             message: "گزینه‌ها باید موجود و غیرتکراری باشند.",
           });
-        if (f.type === "searchSelect" && f.optionsSource !== "jobTypes")
+        if (
+          f.type === "searchSelect" &&
+          !["jobTypes", "provinces", "cities"].includes(f.optionsSource ?? "")
+        )
           ctx.addIssue({
             code: "custom",
             message: "منبع گزینه‌های جستجوپذیر نامعتبر است.",
+          });
+        if (
+          f.optionsSource === "membershipYears" &&
+          f.type !== "select"
+        )
+          ctx.addIssue({
+            code: "custom",
+            message: "سال عضویت باید فهرست کشویی باشد.",
+          });
+        if (f.readOnly && f.type !== "text")
+          ctx.addIssue({
+            code: "custom",
+            message: "فقط فیلد متنی می‌تواند فقط‌خواندنی باشد.",
           });
         if (f.type === "image" && f.max !== undefined && f.max > 20)
           ctx.addIssue({
@@ -236,6 +275,7 @@ export const decorative = (f: Field) =>
 export function validateAnswers(
   schema: FormSchema,
   input: unknown,
+  membershipCodeOrder?: MembershipCodePart[],
 ): Record<string, unknown> {
   const errors: z.core.$ZodIssue[] = [];
   const issue = (path: (string | number)[], message: string) =>
@@ -325,6 +365,25 @@ export function validateAnswers(
         s.length > (f.maxLength ?? 10000)
       )
         issue(p, "طول متن نامعتبر است.");
+      if (f.optionsSource === "membershipYears") {
+        const year = membershipYearDigits(s);
+        if (!year) issue(p, "سال عضویت نامعتبر است.");
+        else out[f.key] = year;
+        continue;
+      }
+      if (f.optionsSource === "provinces") {
+        const province = resolveProvince(s);
+        if (!province) issue(p, "استان از فهرست معتبر انتخاب نشده است.");
+        else out[f.key] = provinceLabel(province);
+        continue;
+      }
+      if (f.optionsSource === "cities") {
+        const province = resolveProvince(values.province);
+        const city = province ? resolveCity(province, s) : undefined;
+        if (!city) issue(p, "شهرستان از فهرست همین استان انتخاب نشده است.");
+        else out[f.key] = cityLabel(city);
+        continue;
+      }
       if (["select", "radio"].includes(f.type) && !f.options?.includes(s))
         issue(p, "گزینه نامعتبر است.");
       if (f.type === "searchSelect") {
@@ -359,14 +418,44 @@ export function validateAnswers(
     }
     return out;
   }
-  const data = walk(schema.fields, input, []);
+  const data = walk(
+    schema.fields,
+    withMembershipCode(schema, input, membershipCodeOrder),
+    [],
+  );
   if (errors.length) throw new z.ZodError(errors);
   return data;
 }
-export function answerSchema(schema: FormSchema) {
+function withMembershipCode(
+  schema: FormSchema,
+  input: unknown,
+  order?: MembershipCodePart[],
+) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const keys = new Set(schema.fields.map((f) => f.key));
+  const fileKey = keys.has("fileNumber")
+    ? "fileNumber"
+    : keys.has("acceptorNumber")
+      ? "acceptorNumber"
+      : "";
+  if (!keys.has("membershipNumber") || !fileKey) return input;
+  const code = composeMembershipCode(
+    input as Record<string, unknown>,
+    order,
+  );
+  if (!code) return input;
+  return {
+    ...(input as Record<string, unknown>),
+    membershipNumber: persianDigits(code),
+  };
+}
+export function answerSchema(
+  schema: FormSchema,
+  membershipCodeOrder?: MembershipCodePart[],
+) {
   return z.record(z.string(), z.unknown()).transform((v, ctx) => {
     try {
-      return validateAnswers(schema, v);
+      return validateAnswers(schema, v, membershipCodeOrder);
     } catch (e) {
       if (e instanceof z.ZodError) {
         for (const i of e.issues)

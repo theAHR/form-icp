@@ -3,6 +3,7 @@ import { use, useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/client";
 import { FormRenderer } from "@/components/form-renderer";
 import type { FormSchema } from "@/lib/forms/engine";
+import type { MembershipCodePart } from "@/lib/forms/regions";
 import { Brand } from "@/components/brand";
 export default function PublicForm({
   params,
@@ -13,6 +14,7 @@ export default function PublicForm({
   const [form, setForm] = useState<{
     title: string;
     version: { id: string; number: number; schema: FormSchema };
+    membershipCodeOrder?: MembershipCodePart[];
   }>();
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState("");
@@ -40,14 +42,13 @@ export default function PublicForm({
             <div className="page-head">
               <div>
                 <h1>{form.title}</h1>
-                <p>
-                  نسخه {form.version.number} · اطلاعات را با دقت تکمیل کنید.
-                </p>
+                <p>اطلاعات را با دقت تکمیل کنید.</p>
               </div>
             </div>
             <FormRenderer
               schema={form.version.schema}
               slug={slug}
+              membershipCodeOrder={form.membershipCodeOrder}
               onSubmit={async (answers) => {
                 const r = await api<{ requestNumber: string }>("submit", {
                   versionId: form.version.id,

@@ -107,6 +107,15 @@ export function requirePermission(
   check(!user.mustChangePassword, 403, "ابتدا رمز عبور را تغییر دهید.");
   check(hasPermission(user.permissions, p), 403, "دسترسی مجاز نیست.");
 }
+export function requireRole(
+  user: Actor | null,
+  role: string,
+  message = "دسترسی مجاز نیست.",
+): asserts user is Actor {
+  if (!user) throw new AppError(401, "ابتدا وارد شوید.");
+  check(!user.mustChangePassword, 403, "ابتدا رمز عبور را تغییر دهید.");
+  check(user.roles.includes(role), 403, message);
+}
 // A real hash prevents username-existence timing differences.
 const dummy = "$2b$12$KIXkUoSp.KUKMoVrJhYwxu1MgQV.RIwOmrOnfHGxMtF8jxDvYnQaG";
 export async function verifyPassword(password: string, hash?: string) {

@@ -1,5 +1,46 @@
 import { type Field, type FormSchema } from "../engine";
 
+const MEMBERSHIP_BLOCK: Field[] = [
+  {
+    key: "province",
+    label: "نام استان",
+    type: "searchSelect",
+    required: true,
+    optionsSource: "provinces",
+    placeholder: "جستجوی استان…",
+  },
+  {
+    key: "city",
+    label: "نام شهرستان",
+    type: "searchSelect",
+    required: true,
+    optionsSource: "cities",
+    placeholder: "جستجوی شهرستان…",
+  },
+  {
+    key: "membershipYear",
+    label: "سال عضویت",
+    type: "select",
+    required: true,
+    optionsSource: "membershipYears",
+  },
+  {
+    key: "fileNumber",
+    label: "شماره پرونده",
+    type: "text",
+    required: true,
+    pattern: "digits",
+    minLength: 1,
+    maxLength: 12,
+    placeholder: "فقط شماره پرونده",
+  },
+  {
+    key: "membershipCodeHint",
+    label:
+      "کد عضویت خودکار ساخته می‌شود و قابل ویرایش نیست. ترتیب اجزا را مدیر سیستم تعیین می‌کند. دو رقم آخر سال استفاده می‌شود (۱۴۰۵ می‌شود ۰۵) و کد استان سه‌رقمی است (تهران ۰۰۷).",
+    type: "description",
+  },
+];
 const NEW_SACRIFICE_KINDS = ["سابقه بسیج", "سابقه جبهه"];
 const EDUCATION_FIELDS: Field[] = [
   { key: "major", label: "رشته تحصیلی", type: "text" },
@@ -53,5 +94,35 @@ export function patchMemberFormSchema(input: FormSchema): {
     changes.push("به‌روزرسانی متن راهنمای سوابق ایثارگری");
   }
 
+  patchMembershipCode(schema, changes);
+
   return { schema, changes };
+}
+
+function patchMembershipCode(schema: FormSchema, changes: string[]) {
+  if (!schema.fields.some((f) => f.key === "membershipNumber")) return;
+  const before = JSON.stringify(schema.fields);
+  const blockKeys = new Set(MEMBERSHIP_BLOCK.map((f) => f.key));
+  const rest = schema.fields.filter(
+    (f) => !blockKeys.has(f.key) && f.key !== "acceptorNumber",
+  );
+  const at = rest.findIndex((f) => f.key === "membershipNumber");
+  rest.splice(
+    at,
+    0,
+    ...MEMBERSHIP_BLOCK.map((field) => ({ ...field })),
+  );
+  const number = rest.find((f) => f.key === "membershipNumber");
+  if (number) {
+    number.label = "کد عضویت";
+    number.type = "text";
+    number.required = true;
+    number.readOnly = true;
+    number.placeholder = "پس از انتخاب استان، شهرستان و سال ساخته می‌شود";
+  }
+  schema.fields = rest;
+  if (JSON.stringify(schema.fields) !== before)
+    changes.push(
+      "کد عضویت از استان، شهرستان، سال عضویت و شماره پرونده ساخته می‌شود",
+    );
 }

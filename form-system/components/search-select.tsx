@@ -24,7 +24,15 @@ export function SearchSelect({
   const filtered = useMemo(() => {
     const term = q.trim();
     if (!term) return options.slice(0, 80);
-    return options.filter((o) => o.includes(term)).slice(0, 80);
+    const fold = (s: string) =>
+      s.replace(/[۰-۹٠-٩]/g, (c) => {
+        const fa = "۰۱۲۳۴۵۶۷۸۹".indexOf(c);
+        return String(fa >= 0 ? fa : "٠١٢٣٤٥٦٧٨٩".indexOf(c));
+      });
+    const needle = fold(term);
+    return options
+      .filter((o) => o.includes(term) || fold(o).includes(needle))
+      .slice(0, 80);
   }, [options, q]);
   return (
     <div className="search-select">

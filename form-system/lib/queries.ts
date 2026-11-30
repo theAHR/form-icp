@@ -5,6 +5,28 @@ import { audit } from "./audit";
 import { check, AppError } from "./errors";
 import { changedFieldLabels, type FormSchema } from "./forms/engine";
 const insensitive = { mode: "insensitive" as Prisma.QueryMode };
+/** اولین کسی که اطلاعات عضو را پر کرده؛ ویرایش‌های بعدی این را عوض نمی‌کنند. */
+function firstRegistrar(
+  subs: { createdBy: string | null; createdAt: Date; purpose: string }[],
+): { createdBy: string | null; known: boolean } {
+  if (!subs.length) return { createdBy: null, known: false };
+  const apps = subs.filter((s) => s.purpose === "APPLICATION");
+  const pool = (apps.length ? apps : subs)
+    .slice()
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  return { createdBy: pool[0].createdBy, known: true };
+}
+const STATUS_FA: Record<string, string> = {
+  NEW: "جدید",
+  UNDER_REVIEW: "در حال بررسی",
+  NEEDS_CORRECTION: "نیازمند اصلاح",
+  APPROVED: "تأییدشده",
+  REJECTED: "ردشده",
+  CANCELLED: "لغوشده",
+  ACTIVE: "فعال",
+  EXPIRED: "منقضی",
+  SUSPENDED: "راکد",
+};
 export function paging(url: URL) {
   const iso = (key: string) => {
     const v = url.searchParams.get(key) ?? "";
@@ -403,14 +425,18 @@ export async function listing(
               internalNote: true,
               // اولین پاسخ ثبت‌شده پرونده = ثبت‌کننده اصلی (با ویرایش عوض نمی‌شود)
               submissions: {
-                orderBy: { submission: { createdAt: "asc" } },
-                take: 1,
-                select: { submission: { select: { createdBy: true } } },
+                select: {
+                  submission: {
+                    select: {
+                      createdBy: true,
+                      createdAt: true,
+                      version: { select: { purpose: true } },
+                    },
+                  },
+                },
               },
               primarySubmission: {
                 select: {
-                  createdBy: true,
-                  createdAt: true,
                   values: {
                     where: {
                       fieldKey: {
@@ -428,11 +454,18 @@ export async function listing(
       db.member.count({ where }),
     ]);
     const originalCreator = (m: (typeof rawItems)[number]) =>
-      m.request.submissions[0]?.submission.createdBy ??
-      m.request.primarySubmission.createdBy;
+      firstRegistrar(
+        m.request.submissions.map((l) => ({
+          createdBy: l.submission.createdBy,
+          createdAt: l.submission.createdAt,
+          purpose: l.submission.version.purpose,
+        })),
+      );
     const registrarIds = [
       ...new Set(
-        rawItems.map(originalCreator).filter((x): x is string => !!x),
+        rawItems
+          .map((m) => originalCreator(m).createdBy)
+          .filter((x): x is string => !!x),
       ),
     ];
     const registrars = registrarIds.length
@@ -451,8 +484,8 @@ export async function listing(
         typeof notesRaw === "string"
           ? notesRaw
           : m.request.internalNote || "";
-      const createdBy = originalCreator(m);
-      const registrar = createdBy ? byRegistrar[createdBy] : null;
+      const origin = originalCreator(m);
+      const registrar = origin.createdBy ? byRegistrar[origin.createdBy] : null;
       return {
         id: m.id,
         membershipNumber: m.membershipNumber,
@@ -461,7 +494,11 @@ export async function listing(
         membershipType: m.membershipType,
         startDate: m.startDate,
         person: m.person,
-        registrarName: registrar?.displayName ?? registrar?.username ?? "—",
+        registrarName: origin.createdBy
+          ? (registrar?.displayName ?? registrar?.username ?? "کاربر حذف‌شده")
+          : origin.known
+            ? "متقاضی"
+            : "—",
         registrarNotes,
         formMembershipStatus:
           typeof values.membershipStatus === "string"
@@ -688,13 +725,20 @@ async function caseTimeline(
     });
   }
   events.sort((a, b) => b.at.getTime() - a.at.getTime());
+  const origin = firstRegistrar(
+    subs.map((s) => ({
+      createdBy: s.createdBy,
+      createdAt: s.createdAt,
+      purpose: s.version.purpose,
+    })),
+  );
   return {
     events,
-    registrarName: first
-      ? first.createdBy
-        ? (nameOf(first.createdBy) ?? "—")
-        : "متقاضی (فرم عمومی)"
-      : "—",
+    registrarName: origin.createdBy
+      ? (nameOf(origin.createdBy) ?? "کاربر حذف‌شده")
+      : origin.known
+        ? "متقاضی"
+        : "—",
   };
 }
 export async function requestDetail(id: string, user: Actor, ip: string) {
@@ -795,6 +839,148 @@ export async function memberDetail(id: string, user: Actor, ip: string) {
     hiddenSubmissions: m.request.submissions.length - allowed.length,
     history: m.request.history,
     timeline: timeline.events,
+  };
+}
+export interface MemberHistoryEntry {
+  id: string;
+  at: Date;
+  actorName: string;
+  action: string;
+}
+/** تاریخچه ساده یک عضو: چه کسی، چه کاری، چه زمانی. مشاهده‌ها را شامل نمی‌شود. */
+export async function memberHistory(id: string, user: Actor) {
+  requirePermission(user, "members.read");
+  const m = await db.member.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      requestId: true,
+      membershipNumber: true,
+      person: { select: { firstName: true, lastName: true } },
+    },
+  });
+  check(m, 404, "عضو یافت نشد.");
+  const [links, history, audits] = await Promise.all([
+    db.membershipRequestSubmission.findMany({
+      where: { requestId: m.requestId },
+      select: {
+        submission: {
+          select: {
+            id: true,
+            createdBy: true,
+            createdAt: true,
+            supersedesId: true,
+            version: {
+              select: { purpose: true, form: { select: { title: true } } },
+            },
+          },
+        },
+      },
+    }),
+    db.membershipRequestHistory.findMany({
+      where: { requestId: m.requestId },
+      orderBy: { createdAt: "asc" },
+    }),
+    db.auditLog.findMany({
+      where: {
+        entity: "Member",
+        entityId: m.id,
+        action: { in: ["به‌روزرسانی عضو", "Update Member", "ایجاد عضو", "Create Member"] },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
+  const subs = links
+    .map((l) => l.submission)
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const actorIds = new Set<string>();
+  for (const s of subs) if (s.createdBy) actorIds.add(s.createdBy);
+  for (const h of history) if (h.actorId) actorIds.add(h.actorId);
+  for (const a of audits) if (a.actorId) actorIds.add(a.actorId);
+  const users = actorIds.size
+    ? await db.user.findMany({
+        where: { id: { in: [...actorIds] } },
+        select: { id: true, displayName: true, username: true },
+      })
+    : [];
+  const nameOf = (uid: string | null | undefined) => {
+    if (!uid) return "متقاضی";
+    const u = users.find((x) => x.id === uid);
+    return u?.displayName || u?.username || "کاربر حذف‌شده";
+  };
+  const entries: MemberHistoryEntry[] = [];
+  const apps = subs.filter((s) => s.version.purpose === "APPLICATION");
+  const origin = apps[0];
+  for (const s of subs) {
+    const isApp = s.version.purpose === "APPLICATION";
+    const action = isApp
+      ? s === origin
+        ? "ثبت کرد"
+        : "ویرایش کرد"
+      : `فرم «${s.version.form.title}» را تکمیل کرد`;
+    entries.push({
+      id: "s-" + s.id,
+      at: s.createdAt,
+      actorName: nameOf(s.createdBy),
+      action,
+    });
+  }
+  if (!origin) {
+    const created = audits.find((a) =>
+      ["ایجاد عضو", "Create Member"].includes(a.action),
+    );
+    if (created)
+      entries.push({
+        id: "a-" + created.id,
+        at: created.createdAt,
+        actorName: nameOf(created.actorId),
+        action: "ثبت کرد",
+      });
+  }
+  for (const h of history) {
+    if (!h.fromStatus && h.toStatus === "NEW") continue;
+    if (h.fromStatus === "NEW" && h.toStatus === "APPROVED") continue;
+    if (h.fromStatus && h.fromStatus === h.toStatus) continue;
+    const to = STATUS_FA[h.toStatus] ?? h.toStatus;
+    entries.push({
+      id: "h-" + h.id,
+      at: h.createdAt,
+      actorName: nameOf(h.actorId),
+      action: `وضعیت را به «${to}» تغییر داد`,
+    });
+  }
+  for (const a of audits) {
+    if (["ایجاد عضو", "Create Member"].includes(a.action)) continue;
+    const meta = (a.metadata ?? {}) as Record<string, unknown>;
+    const bits: string[] = [];
+    if (meta.photo) bits.push("عکس را به‌روزرسانی کرد");
+    if (meta.expirationDate) bits.push("تاریخ انقضا را تغییر داد");
+    if (meta.membershipType) bits.push("نوع عضویت را تغییر داد");
+    for (const action of bits)
+      entries.push({
+        id: "a-" + a.id + "-" + action,
+        at: a.createdAt,
+        actorName: nameOf(a.actorId),
+        action,
+      });
+  }
+  entries.sort((a, b) => a.at.getTime() - b.at.getTime());
+  const registrar = firstRegistrar(
+    subs.map((s) => ({
+      createdBy: s.createdBy,
+      createdAt: s.createdAt,
+      purpose: s.version.purpose,
+    })),
+  );
+  return {
+    memberName: `${m.person.firstName} ${m.person.lastName}`.trim(),
+    membershipNumber: m.membershipNumber,
+    registrarName: registrar.createdBy
+      ? nameOf(registrar.createdBy)
+      : registrar.known
+        ? "متقاضی"
+        : "—",
+    entries,
   };
 }
 export function csv(rows: unknown[][]) {

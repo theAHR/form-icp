@@ -32,7 +32,37 @@ const RELATIONS = [
 export const memberPersonalInfo: FormSchema = {
   fields: [
     f("secMembership", "۱- وضعیت عضویت", "section"),
-    f("membershipNumber", "شماره عضویت", "text", { required: true }),
+    f("province", "نام استان", "searchSelect", {
+      required: true,
+      optionsSource: "provinces",
+      placeholder: "جستجوی استان…",
+    }),
+    f("city", "نام شهرستان", "searchSelect", {
+      required: true,
+      optionsSource: "cities",
+      placeholder: "جستجوی شهرستان…",
+    }),
+    f("membershipYear", "سال عضویت", "select", {
+      required: true,
+      optionsSource: "membershipYears",
+    }),
+    f("fileNumber", "شماره پرونده", "text", {
+      required: true,
+      pattern: "digits",
+      minLength: 1,
+      maxLength: 12,
+      placeholder: "فقط شماره پرونده",
+    }),
+    f(
+      "membershipCodeHint",
+      "کد عضویت خودکار ساخته می‌شود و قابل ویرایش نیست. ترتیب اجزا را مدیر سیستم تعیین می‌کند. دو رقم آخر سال استفاده می‌شود (۱۴۰۵ می‌شود ۰۵) و کد استان سه‌رقمی است (تهران ۰۰۷).",
+      "description",
+    ),
+    f("membershipNumber", "کد عضویت", "text", {
+      required: true,
+      readOnly: true,
+      placeholder: "پس از انتخاب استان، شهرستان و سال ساخته می‌شود",
+    }),
     f("membershipDate", "تاریخ عضویت", "date"),
     f("membershipStatus", "وضعیت عضویت", "radio", {
       options: ["فعال", "راکد"],
@@ -77,8 +107,6 @@ export const memberPersonalInfo: FormSchema = {
     f("email", "ایمیل", "email", { personField: "email" }),
 
     f("secLocation", "۴- محل سکونت و حوزه", "section"),
-    f("province", "نام استان"),
-    f("city", "نام شهرستان"),
     f("district", "حوزه"),
     f("region", "منطقه"),
     f(

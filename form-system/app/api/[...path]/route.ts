@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import {
   actor,
   requirePermission,
+  requireRole,
   sameOrigin,
   ip,
   limit,
@@ -19,7 +20,22 @@ import {
 } from "@/lib/auth";
 import { AppError, check } from "@/lib/errors";
 import { audit } from "@/lib/audit";
-import { listing, requestDetail, memberDetail, csv } from "@/lib/queries";
+import {
+  membershipCodeOrderOrDefault,
+  parseMembershipCodeOrder,
+} from "@/lib/forms/regions";
+import {
+  loadMemberSummary,
+  summaryHtml,
+  summaryPdf,
+} from "@/lib/member-summary";
+import {
+  listing,
+  requestDetail,
+  memberDetail,
+  memberHistory,
+  csv,
+} from "@/lib/queries";
 import {
   exportMeta,
   listExportForms,
@@ -35,6 +51,7 @@ import {
 import { saveUser, deleteUser } from "@/lib/users";
 import { storage, cleanUpload, cleanDocumentUpload } from "@/lib/storage";
 import { date, dateTime } from "@/lib/utils";
+import { renderMemberCard } from "@/lib/cards/member-card";
 import { statuses } from "@/lib/client";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -154,12 +171,16 @@ async function handler(
     const v = await db.formVersion.findUniqueOrThrow({
       where: { id: f.currentVersionId },
     });
+    const codeOrder = await db.systemSetting.findUnique({
+      where: { key: "membershipCodeOrder" },
+    });
     return response({
       id: f.id,
       title: f.title,
       slug: f.slug,
       purpose: f.purpose,
       version: v,
+      membershipCodeOrder: membershipCodeOrderOrDefault(codeOrder?.value),
     });
   }
   if (route === "submit" && req.method === "POST") {
@@ -243,11 +264,16 @@ async function handler(
       },
     });
     check(f, 404, "فایل یافت نشد.");
+    const portrait = await db.person.findFirst({
+      where: { photoId: f.id },
+      select: { id: true },
+    });
     if (f.submission) {
       requirePermission(user, "submissions.read");
       if (f.submission.version.sensitive)
         requirePermission(user, "submissions.sensitive");
-    } else check(f.ownerId === user.id, 403, "دسترسی به فایل مجاز نیست.");
+    } else if (portrait) requirePermission(user, "members.read");
+    else check(f.ownerId === user.id, 403, "دسترسی به فایل مجاز نیست.");
     await audit(db, user.id, "مشاهده فایل", "File", f.id, address);
     const safeName = (f.originalName || "file")
       .replace(/[^\w.\u0600-\u06FF\- ()]/g, "_")
@@ -265,6 +291,88 @@ async function handler(
   }
   if (path[0] === "request" && req.method === "GET")
     return response(await requestDetail(path[1], user, address));
+  if (path[0] === "member" && path[2] === "summary" && req.method === "GET") {
+    requirePermission(user, "members.read");
+    requirePermission(user, "submissions.read");
+    check(path[1]?.length > 0, 400, "عضو مشخص نشده است.");
+    const model = await loadMemberSummary(path[1]);
+    const href =
+      "/api/member/" + encodeURIComponent(path[1]) + "/summary?format=pdf";
+    const html = summaryHtml(model, href);
+    const pdf = req.nextUrl.searchParams.get("format") === "pdf";
+    await audit(
+      db,
+      user.id,
+      pdf ? "دانلود خلاصه پرونده" : "مشاهده خلاصه پرونده",
+      "Member",
+      path[1],
+      address,
+    );
+    if (!pdf)
+      return new NextResponse(html, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    const bytes = await summaryPdf(html);
+    const filename = encodeURIComponent("خلاصه-پرونده.pdf");
+    return new NextResponse(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="summary.pdf"; filename*=UTF-8''${filename}`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+  if (path[0] === "member" && path[2] === "card-print" && req.method === "GET") {
+    requireRole(user, "SUPER_ADMIN", "فقط مدیر سیستم می‌تواند کارت چاپ کند.");
+    check(path[1]?.length > 0, 400, "عضو مشخص نشده است.");
+    await audit(db, user.id, "چاپ کارت عضویت", "Member", path[1], address);
+    const html = `<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>چاپ کارت عضویت</title>
+<style>
+  @page { size: 85mm 55mm; margin: 0; }
+  html, body { margin: 0; padding: 0; background: #d5ddd8; }
+  img { width: 85mm; height: 55mm; display: block; break-after: page; object-fit: fill; }
+  @media print {
+    html, body { background: #fff; }
+    img { break-after: page; page-break-after: always; }
+  }
+</style>
+</head>
+<body>
+<img alt="روی کارت" src="/api/member/${encodeURIComponent(path[1])}/card?side=front">
+<img alt="پشت کارت" src="/api/member/${encodeURIComponent(path[1])}/card?side=back">
+<script>window.addEventListener("load", () => setTimeout(() => window.print(), 400));</script>
+</body>
+</html>`;
+    return new NextResponse(html, {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+  if (path[0] === "member" && path[2] === "card" && req.method === "GET") {
+    requireRole(user, "SUPER_ADMIN", "فقط مدیر سیستم می‌تواند کارت چاپ کند.");
+    await limit("card:" + user.id, 40, 60);
+    const side = req.nextUrl.searchParams.get("side") === "back" ? "back" : "front";
+    const card = await renderMemberCard(path[1]);
+    if (side === "front")
+      await audit(db, user.id, "مشاهده کارت عضویت", "Member", path[1], address);
+    return new NextResponse(new Uint8Array(side === "back" ? card.back : card.front), {
+      headers: {
+        "Content-Type": "image/png",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+  if (path[0] === "member" && path[2] === "history" && req.method === "GET")
+    return response(await memberHistory(path[1], user));
   if (path[0] === "member" && req.method === "GET")
     return response(await memberDetail(path[1], user, address));
   if (route === "export-forms" && req.method === "GET")
@@ -440,6 +548,31 @@ async function handler(
     return response(await deleteUser(payload, user, address));
   if (route === "members/save")
     return response(await updateMember(payload, user, address));
+  if (route === "membership-code-order" && req.method === "POST") {
+    requirePermission(user, "settings.manage");
+    const order = parseMembershipCodeOrder(
+      z.object({ order: z.array(z.string()) }).strict().parse(payload).order,
+    );
+    check(order, 400, "ترتیب اجزای کد عضویت نامعتبر است.");
+    return response(
+      await transaction(async (tx) => {
+        await tx.systemSetting.upsert({
+          where: { key: "membershipCodeOrder" },
+          create: { key: "membershipCodeOrder", value: order },
+          update: { value: order },
+        });
+        await audit(
+          tx,
+          user.id,
+          "تغییر ترتیب کد عضویت",
+          "SystemSetting",
+          "membershipCodeOrder",
+          address,
+        );
+        return { order };
+      }),
+    );
+  }
   if (route === "settings/save") {
     requirePermission(user, "settings.manage");
     const p = z
